@@ -1,0 +1,51 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: postgres-backup-job
+  namespace: db-backup
+spec:
+  backoffLimit: 3
+  template:
+    metadata:
+      labels:
+        app: postgres-backup
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: postgres-backup
+          image: postgres:16
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - secretRef:
+                name: postgres-secret
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+
+              export PGPASSWORD="$POSTGRES_PASSWORD"
+
+              BACKUP_FILE="/backups/manual-$(date +%Y%m%d-%H%M%S)-${HOSTNAME}.sql"
+
+              echo "Starting PostgreSQL database backup..."
+
+              pg_dump \
+                -h postgres-service \
+                -U "$POSTGRES_USER" \
+                -d "$POSTGRES_DB" \
+                -f "${BACKUP_FILE}.tmp"
+
+              mv "${BACKUP_FILE}.tmp" "$BACKUP_FILE"
+
+              echo "Database backup completed successfully!"
+              echo "Backup file: $BACKUP_FILE"
+
+              ls -lh "$BACKUP_FILE"
+          volumeMounts:
+            - name: backup-storage
+              mountPath: /backups
+      volumes:
+        - name: backup-storage
+          persistentVolumeClaim:
+            claimName: backup-pvc

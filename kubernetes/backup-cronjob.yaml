@@ -1,0 +1,64 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: postgres-backup-cronjob
+  namespace: db-backup
+spec:
+  schedule: "*/2 * * * *"
+  timeZone: "Asia/Kolkata"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 3
+      template:
+        metadata:
+          labels:
+            app: postgres-auto-backup
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: postgres-backup
+              image: postgres:16
+              imagePullPolicy: IfNotPresent
+              envFrom:
+                - secretRef:
+                    name: postgres-secret
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  set -eu
+
+                  export PGPASSWORD="$POSTGRES_PASSWORD"
+
+                  BACKUP_FILE="/backups/auto-$(date +%Y%m%d-%H%M%S)-${HOSTNAME}.sql"
+
+                  echo "Starting automatic PostgreSQL backup..."
+
+                  pg_dump \
+                    -h postgres-service \
+                    -U "$POSTGRES_USER" \
+                    -d "$POSTGRES_DB" \
+                    -f "${BACKUP_FILE}.tmp"
+
+                  mv "${BACKUP_FILE}.tmp" "$BACKUP_FILE"
+
+                  echo "Automatic backup completed successfully!"
+                  echo "Backup file: $BACKUP_FILE"
+
+                  ls -lh "$BACKUP_FILE"
+
+                  echo "Cleaning old automatic backups..."
+
+                  find /backups -type f -name 'auto-*.sql' -mtime +7 -delete
+
+                  echo "Backup process finished."
+              volumeMounts:
+                - name: backup-storage
+                  mountPath: /backups
+          volumes:
+            - name: backup-storage
+              persistentVolumeClaim:
+                claimName: backup-pvc

@@ -1,0 +1,146 @@
+---
+- name: Automate Kubernetes PostgreSQL Backup Infrastructure
+  hosts: local
+  gather_facts: false
+
+  vars:
+    manifest_dir: "{{ playbook_dir }}/../kubernetes"
+
+  tasks:
+
+    - name: Verify Kubernetes cluster connectivity
+      ansible.builtin.command:
+        cmd: kubectl get nodes
+      register: cluster_status
+      changed_when: false
+
+    - name: Display Kubernetes cluster status
+      ansible.builtin.debug:
+        var: cluster_status.stdout_lines
+
+    - name: Create database namespace
+      ansible.builtin.command:
+        cmd: kubectl apply -f {{ manifest_dir }}/namespace.yaml
+      register: namespace_result
+      changed_when: >
+        'created' in namespace_result.stdout or
+        'configured' in namespace_result.stdout
+
+    - name: Check PostgreSQL Secret configuration differences
+      ansible.builtin.command:
+        cmd: kubectl diff -f {{ manifest_dir }}/postgres-secret.yaml
+      register: secret_diff
+      changed_when: false
+      failed_when: secret_diff.rc not in [0, 1]
+      no_log: true
+
+    - name: Configure PostgreSQL Secret
+      ansible.builtin.command:
+        cmd: kubectl apply -f {{ manifest_dir }}/postgres-secret.yaml
+      when: secret_diff.rc == 1
+      changed_when: true
+      no_log: true
+
+    - name: Configure PostgreSQL persistent storage
+      ansible.builtin.command:
+        cmd: kubectl apply -f {{ manifest_dir }}/postgres-pvc.yaml
+      register: postgres_pvc_result
+      changed_when: >
+        'created' in postgres_pvc_result.stdout or
+        'configured' in postgres_pvc_result.stdout
+
+    - name: Deploy PostgreSQL database
+      ansible.builtin.command:
+        cmd: kubectl apply -f {{ manifest_dir }}/postgres-deployment.yaml
+      register: deployment_result
+      changed_when: >
+        'created' in deployment_result.stdout or
+        'configured' in deployment_result.stdout
+
+    - name: Configure PostgreSQL Service
+      ansible.builtin.command:
+        cmd: kubectl apply -f {{ manifest_dir }}/postgres-service.yaml
+      register: service_result
+      changed_when: >
+        'created' in service_result.stdout or
+        'configured' in service_result.stdout
+
+    - name: Wait for PostgreSQL deployment to become ready
+      ansible.builtin.command:
+        cmd: kubectl rollout status deployment/postgres -n db-backup --timeout=180s
+      changed_when: false
+
+    - name: Configure backup persistent storage
+      ansible.builtin.command:
+        cmd: kubectl apply -f {{ manifest_dir }}/backup-pvc.yaml
+      register: backup_pvc_result
+      changed_when: >
+        'created' in backup_pvc_result.stdout or
+        'configured' in backup_pvc_result.stdout
+
+    - name: Configure manual database backup Job
+      ansible.builtin.command:
+        cmd: kubectl apply -f {{ manifest_dir }}/backup-job.yaml
+      register: backup_job_result
+      changed_when: >
+        'created' in backup_job_result.stdout or
+        'configured' in backup_job_result.stdout
+
+    - name: Wait for manual backup Job completion
+      ansible.builtin.command:
+        cmd: kubectl wait --for=condition=complete job/postgres-backup-job -n db-backup --timeout=180s
+      changed_when: false
+
+    - name: Configure automatic database backup CronJob
+      ansible.builtin.command:
+        cmd: kubectl apply -f {{ manifest_dir }}/backup-cronjob.yaml
+      register: cronjob_result
+      changed_when: >
+        'created' in cronjob_result.stdout or
+        'configured' in cronjob_result.stdout
+
+    - name: Enable automatic scheduled backups
+      ansible.builtin.command:
+        cmd: >
+          kubectl patch cronjob postgres-backup-cronjob
+          -n db-backup -p '{"spec":{"suspend":false}}'
+      register: resume_result
+      changed_when: "'(no change)' not in resume_result.stdout"
+
+    - name: Check backup reader pod configuration differences
+      ansible.builtin.command:
+        cmd: kubectl diff -f {{ manifest_dir }}/backup-reader.yaml
+      register: reader_diff
+      changed_when: false
+      failed_when: reader_diff.rc not in [0, 1]
+
+    - name: Configure backup reader pod
+      ansible.builtin.command:
+        cmd: kubectl apply -f {{ manifest_dir }}/backup-reader.yaml
+      when: reader_diff.rc == 1
+      changed_when: true
+
+    - name: Wait for backup reader pod
+      ansible.builtin.command:
+        cmd: kubectl wait --for=condition=Ready pod/backup-reader -n db-backup --timeout=120s
+      changed_when: false
+
+    - name: Verify all Kubernetes resources
+      ansible.builtin.command:
+        cmd: kubectl get all,pvc -n db-backup
+      register: infrastructure_status
+      changed_when: false
+
+    - name: Display Kubernetes infrastructure status
+      ansible.builtin.debug:
+        var: infrastructure_status.stdout_lines
+
+    - name: Verify stored database backup files
+      ansible.builtin.command:
+        cmd: kubectl exec -n db-backup backup-reader -- ls -lh /backups
+      register: backup_files
+      changed_when: false
+
+    - name: Display available backup files
+      ansible.builtin.debug:
+        var: backup_files.stdout_lines
