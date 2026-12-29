@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Database Backup Automation</title>
+<style>
+  :root { color-scheme: light dark; --line: #8885; --accent: #2563a8; --bad: #b3261e; --good: #1b7a3d; }
+  @media (prefers-color-scheme: dark) { :root { --accent: #3f7fc4; --bad: #ff8a80; --good: #7bd99a; } }
+  * { box-sizing: border-box; }
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 1100px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 1.5rem; margin: 0; }
+  h2 { font-size: 1.1rem; margin: 0 0 8px; }
+  p { margin: 4px 0 12px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: 32px; margin-top: 24px; }
+  section { min-width: 0; }
+  .scroll { overflow: auto; max-height: 340px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); overflow-wrap: break-word; }
+  td:has(button) { text-align: right; }
+  form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-bottom: 12px; }
+  label { flex: 1 1 110px; font-size: .85rem; }
+  input { width: 100%; font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; }
+  button { font: inherit; padding: 6px 12px; border: 1px solid var(--accent); border-radius: 6px; background: var(--accent); color: #fff; cursor: pointer; }
+  button.quiet { background: none; color: inherit; border-color: var(--line); padding: 2px 10px; }
+  button:disabled { opacity: .5; cursor: wait; }
+  #status { min-height: 1.5em; margin: 12px 0 0; font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .good { color: var(--good); } .bad { color: var(--bad); }
+  pre { border: 1px solid var(--line); border-radius: 6px; padding: 12px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .85rem; }
+</style>
+</head>
+<body>
+<h1>Database Backup Automation</h1>
+<p id="status" role="status">Loading…</p>
+
+<div class="grid">
+  <section>
+    <h2>Students in projectdb (live)</h2>
+    <form id="add">
+      <label>Roll number <input name="roll_no" maxlength="20" required></label>
+      <label>Name <input name="name" maxlength="100" required></label>
+      <label>Course <input name="course" maxlength="100" required></label>
+      <button>Add student</button>
+    </form>
+    <div class="scroll"><table id="live"></table></div>
+  </section>
+
+  <section>
+    <h2>Backups</h2>
+    <p><span id="count"></span> <button id="backup">Back up now</button></p>
+    <div class="scroll"><table id="backups"></table></div>
+  </section>
+
+  <section>
+    <h2>Students in restoredb (recovery copy)</h2>
+    <p>Restoring replaces this copy only. The live database is never overwritten.</p>
+    <div class="scroll"><table id="restored"></table></div>
+  </section>
+
+  <section>
+    <h2>What does ROLLBACK undo?</h2>
+    <p>Before COMMIT, everything. After COMMIT, nothing: use a backup instead.</p>
+    <button id="rollback">Run the demonstration</button>
+    <pre id="output" hidden></pre>
+  </section>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+
+async function api(path, body) {
+  const response = await fetch(path, body && {
+    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error);
+  return data.result;
+}
+
+function status(text, kind = "") { $("status").textContent = text; $("status").className = kind; }
+
+function button(label, action) {
+  const element = document.createElement("button");
+  element.className = "quiet";
+  element.textContent = label;
+  element.onclick = action;
+  return element;
+}
+
+// textContent/append only: stored names can never run as HTML.
+function table(id, headings, rows, empty) {
+  const element = $(id);
+  element.replaceChildren();
+  if (!rows.length) { element.insertRow().insertCell().textContent = empty; return; }
+  const head = element.createTHead().insertRow();
+  for (const heading of headings) {
+    const cell = document.createElement("th");
+    cell.textContent = heading;
+    head.append(cell);
+  }
+  const body = element.createTBody();
+  for (const row of rows) {
+    const line = body.insertRow();
+    for (const value of row) line.insertCell().append(value ?? "—");
+  }
+}
+
+async function refresh() {
+  const [live, restored, backups] = await Promise.all([
+    api("/api/students"), api("/api/students?db=restoredb"), api("/api/backups")
+  ]);
+  table("live", ["ID", "Roll number", "Name", "Course", ""], live.map(s => [s.id, s.roll_no, s.name, s.course,
+    button("Delete", () => confirm(`Delete ${s.roll_no} (${s.name}) from the live database?`) &&
+      act("Deleting…", () => api("/api/students/delete", {id: s.id})))]), "No students.");
+  table("restored", ["ID", "Roll number", "Name", "Course"],
+    (restored ?? []).map(s => [s.id, s.roll_no, s.name, s.course]),
+    restored ? "No students." : "Nothing restored yet. Choose a backup and select Restore.");
+  $("count").textContent = `${backups.total} stored, newest ${backups.newest.length} shown.`;
+  table("backups", ["File", "Taken", "Size", ""], backups.newest.map(b => [
+    b.file, new Date(b.time * 1000).toLocaleString(), `${(b.size / 1024).toFixed(1)} KB`,
+    button("Restore", () => confirm(`Replace restoredb with ${b.file}?`) &&
+      act("Restoring…", async () => { await api("/api/restore", {file: b.file}); return `Restored ${b.file} into restoredb.`; }))
+  ]), "No backups yet.");
+}
+
+async function act(message, action) {
+  document.querySelectorAll("button").forEach(b => b.disabled = true);
+  status(message);
+  try {
+    const result = await action();
+    await refresh();
+    status(result, "good");
+    return true;
+  } catch (error) {
+    status(error.message, "bad");
+    return false;
+  } finally {
+    document.querySelectorAll("button").forEach(b => b.disabled = false);
+  }
+}
+
+$("add").onsubmit = async event => {
+  event.preventDefault();
+  const form = event.target;
+  if (await act("Adding…", () => api("/api/students", Object.fromEntries(new FormData(form))))) form.reset();
+};
+$("backup").onclick = () => act("Backing up…", async () => { await api("/api/backup", {}); return "Backup completed."; });
+$("rollback").onclick = () => act("Running…", async () => {
+  $("output").textContent = await api("/api/rollback-demo", {});
+  $("output").hidden = false;
+  return "Rollback demonstration finished.";
+});
+
+act("Loading…", async () => "Connected.");
+</script>
+</body>
+</html>
