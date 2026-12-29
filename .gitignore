@@ -5,6 +5,8 @@ kubernetes/postgres-secret.yaml
 *.sql
 *.dump
 *.backup
+# Schema and demo SQL are source code, not backups
+!database/*.sql
 
 # Environment variables
 .env

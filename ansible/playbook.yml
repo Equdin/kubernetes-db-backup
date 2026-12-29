@@ -70,6 +70,25 @@
         cmd: kubectl rollout status deployment/postgres -n db-backup --timeout=180s
       changed_when: false
 
+    - name: Create or upgrade the students table
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - exec
+          - -i
+          - -n
+          - db-backup
+          - deployment/postgres
+          - --
+          - sh
+          - -c
+          - >-
+            psql -X -q -v ON_ERROR_STOP=1 --single-transaction
+            -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f -
+        stdin: "{{ lookup('ansible.builtin.file', playbook_dir + '/../database/schema.sql') }}"
+      register: schema_result
+      changed_when: "'SCHEMA_CHANGED' in schema_result.stdout"
+
     - name: Configure backup persistent storage
       ansible.builtin.command:
         cmd: kubectl apply -f {{ manifest_dir }}/backup-pvc.yaml

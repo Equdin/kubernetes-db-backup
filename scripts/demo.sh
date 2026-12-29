@@ -11,6 +11,8 @@ JOB="recovery-demo-$RUN_ID"
 RESTORE_DB="recovery_demo_$RUN_ID"
 STUDENT1="Demo-A-$RUN_ID"
 STUDENT2="Demo-B-$RUN_ID"
+ROLL1="DEMO-A-$RUN_ID"
+ROLL2="DEMO-B-$RUN_ID"
 
 sql() {
     kubectl -n "$NS" exec deployment/postgres -- \
@@ -40,9 +42,9 @@ pause
 
 echo "========== INSERTING NEW RECORDS ======"
 
-sql projectdb "INSERT INTO students (name, course)
-VALUES ('$STUDENT1', 'Cyber Security'),
-       ('$STUDENT2', 'Artificial Intelligence');"
+sql projectdb "INSERT INTO students (roll_no, name, course)
+VALUES ('$ROLL1', '$STUDENT1', 'Cyber Security'),
+       ('$ROLL2', '$STUDENT2', 'Artificial Intelligence');"
 
 sql projectdb "SELECT * FROM students ORDER BY id;"
 
