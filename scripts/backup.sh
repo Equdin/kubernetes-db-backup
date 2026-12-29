@@ -6,10 +6,8 @@ echo "======================================"
 echo " DATABASE BACKUP EXECUTION"
 echo "======================================"
 
-if [[ "$(kubectl config current-context)" != "minikube" ]]; then
-    echo "ERROR: Kubernetes context must be minikube."
-    exit 1
-fi
+source "$(dirname "$0")/common.sh"
+require_context
 
 echo "[1/4] Creating a fresh backup Job..."
 

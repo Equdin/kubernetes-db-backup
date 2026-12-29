@@ -2,10 +2,8 @@
 
 set -euo pipefail
 
-if [[ "$(kubectl config current-context)" != "minikube" ]]; then
-    echo "ERROR: Expected minikube context."
-    exit 1
-fi
+source "$(dirname "$0")/common.sh"
+require_context
 
 NS="db-backup"
 RUN_ID=$(date +%s)
@@ -25,7 +23,14 @@ pause() {
 }
 
 TEMP_DIR=$(mktemp -d)
-trap 'rm -rf "$TEMP_DIR"' EXIT
+
+cleanup() {
+    rm -rf "$TEMP_DIR"
+    # Only the recovery database created by this run.
+    sql postgres "DROP DATABASE IF EXISTS $RESTORE_DB;" > /dev/null 2>&1 || \
+        echo "WARNING: could not remove $RESTORE_DB"
+}
+trap cleanup EXIT
 
 echo "========== ORIGINAL DATABASE =========="
 
@@ -102,7 +107,7 @@ if [[ "$RECOVERED" == "2" ]]; then
     echo "======================================"
     echo " DATA RECOVERY TEST PASSED"
     echo " Both deleted records were recovered."
-    echo " Recovery database: $RESTORE_DB"
+    echo " Recovery database (removed on exit): $RESTORE_DB"
     echo "======================================"
 else
     echo "DATA RECOVERY TEST FAILED"

@@ -3,19 +3,20 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+source scripts/common.sh
 
 echo "======================================"
 echo " STARTING DATABASE BACKUP PROJECT"
 echo "======================================"
 
 echo "[1/5] Starting Docker..."
-sudo systemctl start docker
+systemctl is-active --quiet docker || sudo systemctl start docker
 
 echo "[2/5] Starting Minikube..."
-minikube start --driver=docker
+minikube start -p "$PROFILE" --driver=docker
 
 echo "[3/5] Checking Kubernetes cluster..."
-kubectl config use-context minikube
+kubectl config use-context "$PROFILE"
 kubectl get nodes
 
 echo "[4/5] Running Ansible automation..."

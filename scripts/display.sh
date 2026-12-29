@@ -2,10 +2,8 @@
 
 set -euo pipefail
 
-if [[ "$(kubectl config current-context)" != "minikube" ]]; then
-    echo "ERROR: Kubernetes context must be minikube."
-    exit 1
-fi
+source "$(dirname "$0")/common.sh"
+require_context
 
 echo "======================================"
 echo " DATABASE BACKUP PROJECT DASHBOARD"
@@ -44,35 +42,37 @@ kubectl exec -n db-backup backup-reader -- \
 
 echo
 echo "========== RESTORED DATABASE ========"
-kubectl exec -n db-backup deployment/postgres -- \
-    psql -v ON_ERROR_STOP=1 -U admin -d restoredb \
-    -c "SELECT * FROM students ORDER BY id;"
 
-echo
-echo "========== DATA VERIFICATION ========"
+HAS_RESTORE=$(kubectl exec -n db-backup deployment/postgres -- \
+    psql -v ON_ERROR_STOP=1 -U admin -d postgres \
+    -At -c "SELECT count(*) FROM pg_database WHERE datname = 'restoredb';")
 
-TEMP_DIR=$(mktemp -d)
-trap 'rm -rf "$TEMP_DIR"' EXIT
-
-kubectl exec -n db-backup deployment/postgres -- \
-    psql -v ON_ERROR_STOP=1 -U admin -d projectdb \
-    -At -c "SELECT * FROM students ORDER BY id;" \
-    > "$TEMP_DIR/original.txt"
-
-kubectl exec -n db-backup deployment/postgres -- \
-    psql -v ON_ERROR_STOP=1 -U admin -d restoredb \
-    -At -c "SELECT * FROM students ORDER BY id;" \
-    > "$TEMP_DIR/restored.txt"
-
-if [[ -s "$TEMP_DIR/original.txt" ]] && \
-   [[ -s "$TEMP_DIR/restored.txt" ]] && \
-   diff "$TEMP_DIR/original.txt" "$TEMP_DIR/restored.txt"; then
-
-    echo "DATABASE RESTORATION VERIFICATION PASSED"
-
+if [[ "$HAS_RESTORE" == "0" ]]; then
+    echo "restoredb does not exist yet. Create it with: scripts/restore.sh"
 else
-    echo "DATABASE RESTORATION VERIFICATION FAILED"
-    exit 1
+    kubectl exec -n db-backup deployment/postgres -- \
+        psql -v ON_ERROR_STOP=1 -U admin -d restoredb \
+        -c "SELECT * FROM students ORDER BY id;"
+
+    echo
+    echo "========== DATA VERIFICATION ========"
+
+    ORIGINAL=$(kubectl exec -n db-backup deployment/postgres -- \
+        psql -v ON_ERROR_STOP=1 -U admin -d projectdb \
+        -At -c "SELECT * FROM students ORDER BY id;")
+
+    RESTORED=$(kubectl exec -n db-backup deployment/postgres -- \
+        psql -v ON_ERROR_STOP=1 -U admin -d restoredb \
+        -At -c "SELECT * FROM students ORDER BY id;")
+
+    if [[ "$ORIGINAL" == "$RESTORED" ]]; then
+        echo "DATABASE RESTORATION VERIFICATION PASSED"
+    else
+        echo "DATA DIFFERS (< projectdb, > restoredb):"
+        diff <(echo "$ORIGINAL") <(echo "$RESTORED") || true
+        echo "This is expected if projectdb changed after the restored backup was taken."
+        echo "To compare again: scripts/backup.sh, then scripts/restore.sh"
+    fi
 fi
 
 echo "======================================"

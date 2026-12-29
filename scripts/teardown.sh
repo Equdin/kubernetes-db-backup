@@ -6,10 +6,8 @@ echo "======================================"
 echo " STOPPING DATABASE BACKUP PROJECT"
 echo "======================================"
 
-if [[ "$(kubectl config current-context)" != "minikube" ]]; then
-    echo "ERROR: Kubernetes context must be minikube."
-    exit 1
-fi
+source "$(dirname "$0")/common.sh"
+require_context
 
 echo "[1/4] Suspending automatic backups..."
 
@@ -42,7 +40,7 @@ kubectl get cronjobs -n db-backup
 
 echo "[4/4] Stopping Minikube..."
 
-minikube stop
+minikube stop -p "$PROFILE"
 
 echo "======================================"
 echo " PROJECT STOPPED SUCCESSFULLY"
