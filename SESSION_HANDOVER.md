@@ -1,7 +1,8 @@
 # Project 22 --- Session Handover
 
 This is the quick restart guide for the team after exams or a long
-break. Use `README.md` for the fuller explanation.
+break. Use `README.md` for the fuller explanation and `DEMO.md` to run
+the demo step by step.
 
 ## Project summary
 
@@ -25,6 +26,24 @@ folder: `~/kubernetes-db-backup` Namespace: `db-backup`
 
 Check versions again after the break; these are historical.
 
+## Changes after the demo (29 December 2026)
+
+The evaluators asked for a GUI, an answer on rolled-back commits, and
+duplicate prevention. Done:
+
+-   GUI in `gui/`, run locally with `python3 gui/server.py`.
+-   Unique `roll_no` for students, enforced by PostgreSQL. `MCA-001` to
+    `MCA-005` are sample values.
+-   Rollback demonstration in the GUI and `database/rollback_demo.sql`.
+-   Ansible now creates the `students` table, so a new cluster works
+    without manual SQL. On an older database it adds `roll_no` to the
+    existing rows; take a backup before that first run.
+-   New `scripts/restore.sh`, and fixes to the other scripts.
+
+Tested on a new cluster on a second laptop with Docker 29.10.2, kubectl
+v1.37.4, Minikube 1.39.0 and Ansible Core 2.16.3. The scripts follow the
+active Minikube profile, `minikube` by default.
+
 ## Important resource names
 
   Item                Name / value
@@ -33,7 +52,7 @@ Check versions again after the break; these are historical.
   Deployment          `postgres`
   Service             `postgres-service`, port 5432
   Main database       `projectdb`
-  Table               `students`
+  Table               `students` (unique `roll_no`)
   Recovery database   `restoredb`
   Database PVC        `postgres-pvc`, 2 Gi
   Backup PVC          `backup-pvc`, 5 Gi
@@ -43,6 +62,7 @@ Check versions again after the break; these are historical.
   Reader Pod          `backup-reader`
   Schedule recorded   `*/2 * * * *`, Asia/Kolkata
   Ansible playbook    `ansible/playbook.yml`
+  GUI                 `python3 gui/server.py`, port 8080
   Ansible inventory   `ansible/inventory.ini`
 
 ## First commands after returning
@@ -156,29 +176,25 @@ dump and restore into a separate empty database. Do not overwrite
     matched.
 -   Final integration check printed `FINAL INTEGRATION TEST PASSED`.
 -   Ansible ran without failures; a later run reported `changed=0`.
--   22 screenshots were saved in `screenshots/`.
--   GitHub push succeeded. Last recorded commit: `13eeb5a`
-    (`Add GitHub repository completion screenshot`).
+-   23 screenshots were saved in `screenshots/`; four of the GUI were
+    added after the demo.
+-   GitHub push of the original project succeeded. Use `git log` for the
+    current state.
 
 These are prior-session results, not a live status check.
 
-## Helper scripts --- verify before use
+## Helper scripts
 
-A previous conversation drafted these possible scripts: -
-`scripts/start.sh` - `scripts/backup.sh` - `scripts/display.sh` -
-`scripts/demo.sh` - `scripts/schedule.sh` - `scripts/teardown.sh`
+-   `scripts/start.sh`: start Minikube and run Ansible.
+-   `scripts/backup.sh`: take a fresh backup and enable the schedule.
+-   `scripts/restore.sh [file]`: rebuild `restoredb` from a dump.
+-   `scripts/display.sh`: show the state and compare the databases.
+-   `scripts/demo.sh`: insert, back up, delete and recover demo rows. It
+    removes its own recovery database at the end.
+-   `scripts/teardown.sh`: suspend backups and stop Minikube.
 
-The conversation does not confirm that all of them were actually
-created, tested or pushed. Check before relying on them:
-
-``` bash
-ls -l scripts/
-for f in scripts/*.sh; do bash -n "$f" && echo "Syntax OK: $f"; done
-```
-
-Test scripts against the current cluster before the viva. `demo.sh`, if
-present, inserts and deletes its own demo rows and creates a separate
-recovery database; inspect it before running.
+`scripts/common.sh` is shared by the others and is not run directly.
+Test the scripts against the current cluster before the viva.
 
 ## Team contribution split (suggested)
 

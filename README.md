@@ -8,6 +8,9 @@ persistent storage, and verifies recovery by restoring a dump into a
 separate database. Ansible applies and verifies the Kubernetes
 configuration.
 
+To run the demo from a clean start to teardown, follow
+[DEMO.md](DEMO.md).
+
 ## Recorded environment
 
 -   Ubuntu 24.04
@@ -26,7 +29,8 @@ before a new demo.
 -   Namespace: `db-backup`
 -   PostgreSQL Deployment: `postgres` (one replica)
 -   Service: `postgres-service`, port 5432
--   Main database: `projectdb`; table: `students`
+-   Main database: `projectdb`; table: `students` (`id`, `roll_no`,
+    `name`, `course`; `roll_no` is unique)
 -   Credentials: Kubernetes Secret `postgres-secret`
 -   Database PVC: `postgres-pvc`, 2 Gi
 -   Backup PVC: `backup-pvc`, 5 Gi, mounted at `/backups`
@@ -57,13 +61,17 @@ its disk. Local Minikube storage is not an off-site backup.
 ``` text
 kubernetes-db-backup/
 ├── ansible/       # inventory.ini and playbook.yml
+├── database/      # students schema and rollback demonstration
 ├── docs/          # architecture diagram
+├── gui/           # local web GUI (Python standard library)
 ├── kubernetes/    # namespace, Secret template, PVCs, Deployment,
 │                  # Service, Job, CronJob and reader manifests
 ├── screenshots/  # implementation and test evidence
-├── scripts/       # helper scripts, if present and tested
+├── scripts/       # start, backup, restore, display, demo, teardown
 ├── .gitignore
-└── README.md
+├── DEMO.md        # step-by-step demo, from reset to teardown
+├── README.md
+└── SESSION_HANDOVER.md
 ```
 
 ## Resume the project after a break
@@ -104,6 +112,56 @@ ansible-playbook -i ansible/inventory.ini ansible/playbook.yml
 A successful implementation run had no failures. A later idempotency run
 reported `changed=0` and `failed=0`. Results can differ if configuration
 or cluster state has changed.
+
+The playbook also creates the `students` table with sample rows, or
+upgrades an older table by adding `roll_no`. Existing rows then get
+placeholder roll numbers built from their id (`MCA-001`, ...).
+
+Re-running the playbook does not create another manual backup while the
+completed `postgres-backup-job` still exists. Use `scripts/backup.sh` or
+the GUI for a fresh one.
+
+The scripts use the active Minikube profile, which is `minikube` unless
+you change it with `minikube profile <name>`. `minikube delete` resets
+it to `minikube`.
+
+## GUI
+
+``` bash
+python3 gui/server.py
+```
+
+Open http://127.0.0.1:8080. You can view, add and delete students, take
+a backup, restore a backup into `restoredb`, and run the rollback
+demonstration. It needs only Python and `kubectl`, accepts connections
+from this computer only, and never overwrites `projectdb`.
+
+## What happens if a commit is rolled back?
+
+-   **ROLLBACK before COMMIT:** the changes are discarded. No other
+    session ever sees them, and `pg_dump` never includes them, because it
+    reads a consistent snapshot of committed data. The `id` sequence is
+    not rolled back, so id numbers can skip.
+-   **ROLLBACK after COMMIT:** nothing is undone. PostgreSQL only warns
+    `there is no transaction in progress`. Undo the change with new SQL,
+    or recover the old rows from a backup.
+-   **Limit of this design:** changes made after the last backup (up to
+    about two minutes here) cannot be recovered. Recovery to an exact
+    moment needs WAL archiving, which this project does not implement.
+
+Run the demonstration from the GUI or the terminal:
+
+``` bash
+kubectl exec -i -n db-backup deployment/postgres -- psql -X -e -v roll=ROLLBACK-DEMO -U admin -d projectdb -f - < database/rollback_demo.sql
+```
+
+## How are duplicate entries prevented?
+
+PostgreSQL enforces a unique index on `upper(btrim(roll_no))`, so
+`MCA-001` and ` mca-001 ` count as the same student. The rule is in the
+database because a check in the GUI alone could be bypassed with `psql`,
+or beaten by two inserts arriving together. Names may repeat, since two
+students can share one. The GUI reports the rejected roll number.
 
 ## Common inspection commands
 
@@ -176,6 +234,15 @@ a known-good dump. 2. Copy it from `/backups` to the host with
 Compare ordered rows with the original. 5. Do not overwrite `projectdb`
 during a demo unless that is intentional.
 
+The script does this for you, using the newest dump unless you name one.
+It drops and recreates `restoredb`, but only after the dump has loaded
+successfully:
+
+``` bash
+scripts/restore.sh
+scripts/restore.sh <backup-file-name>
+```
+
 Plain SQL restore pattern (target database must already exist):
 
 ``` bash
@@ -218,12 +285,20 @@ git ls-files -- kubernetes/postgres-secret.yaml
 The final command should print nothing.
 
 GitHub repository: https://github.com/habeeb18y/kubernetes-db-backup
+(fork: https://github.com/Equdin/kubernetes-db-backup)
 
 ## Screenshots
 
-The implementation session recorded 22 PNG screenshots in
-`screenshots/`. Confirm filenames and README references against the
-actual folder before presentation.
+The implementation session recorded 23 PNG screenshots in
+`screenshots/` (01 to 33). They predate the `roll_no` column and the GUI.
+
+Added after the demo:
+
+-   `34-gui-overview.png`: students, backups and the recovery copy
+-   `35-gui-duplicate-rejected.png`: a repeated roll number is refused
+-   `36-gui-restore-deleted-student.png`: a deleted student recovered in
+    `restoredb`
+-   `37-gui-rollback-demonstration.png`: ROLLBACK before and after COMMIT
 
 ## Troubleshooting
 

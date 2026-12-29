@@ -1,3 +1,6 @@
+# Architecture
+
+```mermaid
 flowchart TD
     A[Ubuntu 24.04 Host]
     B[Ansible Playbook]
@@ -35,6 +38,8 @@ flowchart TD
     end
 
     C --> NS
+    G["Local GUI - 127.0.0.1:8080"] --> C
     R --> F[Downloaded SQL Backup]
     F --> T[psql Restoration]
     T -->|Restore into restoredb| D
+```
