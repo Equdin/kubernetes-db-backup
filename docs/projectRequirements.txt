@@ -1,0 +1,8 @@
+Project requirements/Description:
+
+Project 22: Kubernetes Database Backup Automation 
+Concept: Automatically backup a containerized database. 
+    • Docker: PostgreSQL/MySQL. 
+    • Kubernetes: Database + backup Job. 
+    • Ansible: Configure backup infrastructure. 
+    • Extension: Scheduled CronJob and persistent backup volume.
