@@ -1,345 +1,795 @@
 # Project 22: Kubernetes Database Backup Automation
 
-## Overview
+![Docker](https://img.shields.io/badge/Docker-Containerization-2496ED?logo=docker&logoColor=white)
+![Kubernetes](https://img.shields.io/badge/Kubernetes-Orchestration-326CE5?logo=kubernetes&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)
+![Ansible](https://img.shields.io/badge/Ansible-Automation-EE0000?logo=ansible&logoColor=white)
+![Ubuntu](https://img.shields.io/badge/Ubuntu-24.04-E95420?logo=ubuntu&logoColor=white)
+![Status](https://img.shields.io/badge/Project-Completed-success)
 
-This project deploys PostgreSQL 16 in a local Minikube Kubernetes
-cluster, creates manual and scheduled SQL backups, stores dumps on
-persistent storage, and verifies recovery by restoring a dump into a
-separate database. Ansible applies and verifies the Kubernetes
-configuration.
+## Project Overview
+
+This project implements an automated PostgreSQL database backup
+and restoration system using Docker, Kubernetes, and Ansible.
+
+PostgreSQL runs inside a Kubernetes cluster managed by Minikube.
+Database backups are generated using Kubernetes Jobs and scheduled
+automatically using Kubernetes CronJobs.
+
+A dedicated Persistent Volume Claim stores SQL backup files,
+allowing backups to remain available after pod recreation.
+
+Ansible automates the configuration, deployment, and verification
+of the Kubernetes infrastructure.
+
+A local web GUI manages student records, backups and restoration.
 
 To run the demo from a clean start to teardown, follow
 [DEMO.md](DEMO.md).
 
-## Recorded environment
+## Project Objectives
 
--   Ubuntu 24.04
--   Docker 29.8.2
--   Minikube 1.39.0 using the Docker driver
--   Kubernetes node v1.37.0; kubectl client v1.37.2
--   PostgreSQL image `postgres:16`
--   Ansible Core 2.16.3
--   Git/GitHub
+- Deploy a containerized PostgreSQL database.
+- Manage database infrastructure using Kubernetes.
+- Perform on-demand database backups using Kubernetes Jobs.
+- Schedule automatic backups using Kubernetes CronJobs.
+- Store database backups using persistent storage.
+- Automate infrastructure configuration using Ansible.
+- Verify backup persistence and database restoration.
+- Demonstrate Ansible idempotency.
+- Prevent duplicate student entries in the database.
+- Demonstrate transaction rollback before and after commit.
+- Provide a local web GUI for the demonstration.
 
-These are versions recorded during implementation; check them again
-before a new demo.
+## System Architecture
 
-## Architecture and resources
+```mermaid
+flowchart TD
+    A[Ubuntu 24.04 Host]
+    B[Ansible Playbook]
+    C[kubectl]
 
--   Namespace: `db-backup`
--   PostgreSQL Deployment: `postgres` (one replica)
--   Service: `postgres-service`, port 5432
--   Main database: `projectdb`; table: `students` (`id`, `roll_no`,
-    `name`, `course`; `roll_no` is unique)
--   Credentials: Kubernetes Secret `postgres-secret`
--   Database PVC: `postgres-pvc`, 2 Gi
--   Backup PVC: `backup-pvc`, 5 Gi, mounted at `/backups`
--   Manual backup: Kubernetes Job using `pg_dump`
--   Scheduled backup: CronJob `postgres-backup-cronjob`
--   Reader: Pod `backup-reader`, mounts backup PVC read-only
--   Recovery database used in tests: `restoredb`
--   Demonstration schedule: `*/2 * * * *` (every two minutes), timezone
-    `Asia/Kolkata`
+    A --> B
+    B --> C
 
-A PVC protects data from Pod recreation, not from loss of the host or
-its disk. Local Minikube storage is not an off-site backup.
+    subgraph K8S["Minikube Kubernetes Cluster"]
+        subgraph NS["Namespace: db-backup"]
+            S[PostgreSQL Secret]
+            D[PostgreSQL 16 Deployment]
+            DB[(Database PVC - 2Gi)]
+            SV[PostgreSQL Service - Port 5432]
+            J[Manual Backup Job]
+            CJ[CronJob - Every 2 Minutes]
+            AJ[Scheduled Backup Jobs]
+            P[pg_dump]
+            BV[(Backup PVC - 5Gi)]
+            R[Backup Reader Pod]
 
-## How the workflow operates
+            S --> D
+            S --> J
+            S --> AJ
+            D --> DB
+            SV --> D
+            J --> SV
+            CJ --> AJ
+            AJ --> SV
+            J --> P
+            AJ --> P
+            P --> BV
+            BV -->|Read-only| R
+        end
+    end
 
-1.  Docker runs Minikube's local node.
-2.  Kubernetes runs PostgreSQL and its Service in `db-backup`.
-3.  A Job runs `pg_dump` for a one-time backup.
-4.  A CronJob creates backup Jobs on its schedule.
-5.  SQL files are written to `backup-pvc`.
-6.  `backup-reader` provides read-only access to the backup files.
-7.  A selected dump is restored with `psql` into a separate database.
-8.  Original and restored rows are compared.
-9.  Ansible configures and verifies the resources.
+    C --> NS
+    G["Local GUI - 127.0.0.1:8080"] --> C
+    R --> F[Downloaded SQL Backup]
+    F --> T[psql Restoration]
+    T -->|Restore into restoredb| D
+```
 
-## Repository layout
+## Technology Stack
 
-``` text
+| Technology | Version | Purpose |
+|---|---|---|
+| Ubuntu | 24.04 | Host operating system |
+| Docker | 29.8.2 | Container infrastructure |
+| Minikube | 1.39.0 | Local Kubernetes cluster |
+| Kubernetes | 1.37.0 | Container orchestration |
+| kubectl | 1.37.2 | Kubernetes management |
+| PostgreSQL | 16 | Relational database |
+| Ansible Core | 2.16.3 | Infrastructure automation |
+| Python | 3.12.3 | Ansible execution environment and local GUI |
+| Git | 2.43.0 | Version control |
+| pg_dump | 16 | Logical database backup |
+| psql | 16 | Database restoration |
+
+## Project Directory Structure
+
+```text
 kubernetes-db-backup/
-├── ansible/       # inventory.ini and playbook.yml
-├── database/      # students schema and rollback demonstration
-├── docs/          # architecture diagram
-├── gui/           # local web GUI (Python standard library)
-├── kubernetes/    # namespace, Secret template, PVCs, Deployment,
-│                  # Service, Job, CronJob and reader manifests
-├── screenshots/  # implementation and test evidence
-├── scripts/       # start, backup, restore, display, demo, teardown
+├── ansible/
+│   ├── inventory.ini
+│   └── playbook.yml
+├── database/
+│   ├── schema.sql
+│   └── rollback_demo.sql
+├── docs/
+│   └── architecture.md
+├── gui/
+│   ├── index.html
+│   └── server.py
+├── kubernetes/
+│   ├── namespace.yaml
+│   ├── postgres-secret.example.yaml
+│   ├── postgres-pvc.yaml
+│   ├── postgres-deployment.yaml
+│   ├── postgres-service.yaml
+│   ├── backup-pvc.yaml
+│   ├── backup-job.yaml
+│   ├── backup-cronjob.yaml
+│   └── backup-reader.yaml
+├── screenshots/
+├── scripts/
+│   ├── common.sh
+│   ├── start.sh
+│   ├── backup.sh
+│   ├── restore.sh
+│   ├── display.sh
+│   ├── demo.sh
+│   └── teardown.sh
 ├── .gitignore
-├── DEMO.md        # step-by-step demo, from reset to teardown
+├── DEMO.md
 ├── README.md
 └── SESSION_HANDOVER.md
 ```
 
-## Resume the project after a break
+The actual PostgreSQL Secret and generated SQL backup files
+are excluded from version control.
 
-Do not delete or recreate anything before checking the current state.
+## Prerequisites
 
-``` bash
-cd ~/kubernetes-db-backup
-sudo systemctl start docker
-minikube status
+Install the following tools before running the project:
+
+- Docker
+- Minikube
+- kubectl
+- Ansible
+- Python 3
+- Git
+
+Verify the installations:
+
+```bash
+docker --version
+minikube version
+kubectl version --client
+ansible --version
+python3 --version
+git --version
 ```
 
-If the existing Minikube profile is stopped:
+## Start the Kubernetes Cluster
 
-``` bash
+```bash
 minikube start --driver=docker
-kubectl config use-context minikube
+minikube status
 kubectl get nodes
+kubectl get storageclass
 ```
 
-Check resources:
+Ensure the Kubernetes node is Ready and a default
+StorageClass is available.
 
-``` bash
-kubectl get namespace db-backup
+## Configure Database Credentials
+
+For a new installation, create the local Secret file:
+
+```bash
+cp kubernetes/postgres-secret.example.yaml \
+   kubernetes/postgres-secret.yaml
+
+chmod 600 kubernetes/postgres-secret.yaml
+
+nano kubernetes/postgres-secret.yaml
+```
+
+Replace CHANGE_ME with a strong database password.
+
+Do not overwrite an existing Secret file or change the
+password of an initialized database without coordinating
+the corresponding PostgreSQL password change.
+
+## Automated Deployment Using Ansible
+
+Test Ansible connectivity:
+
+```bash
+ansible -i ansible/inventory.ini local -m ping
+```
+
+Validate the playbook:
+
+```bash
+ansible-playbook -i ansible/inventory.ini \
+ansible/playbook.yml --syntax-check
+```
+
+Deploy the infrastructure:
+
+```bash
+ansible-playbook -i ansible/inventory.ini \
+ansible/playbook.yml
+```
+
+The playbook performs the following operations:
+
+1. Verifies Kubernetes connectivity.
+2. Configures the database namespace.
+3. Configures the PostgreSQL Secret.
+4. Creates database persistent storage.
+5. Deploys PostgreSQL.
+6. Configures the PostgreSQL Service.
+7. Creates or upgrades the students table.
+8. Creates backup persistent storage.
+9. Configures the manual backup Job.
+10. Configures and enables the backup CronJob.
+11. Configures the backup reader pod.
+12. Verifies Kubernetes resources and backup files.
+
+Running the playbook again does not create another manual
+backup while the completed postgres-backup-job still exists.
+
+## Helper Scripts
+
+| Script | Purpose |
+|---|---|
+| scripts/start.sh | Start Minikube and run the Ansible playbook |
+| scripts/backup.sh | Create a fresh backup and enable the schedule |
+| scripts/restore.sh | Restore a backup into restoredb |
+| scripts/display.sh | Show all resources and compare both databases |
+| scripts/demo.sh | Demonstrate data loss and recovery |
+| scripts/teardown.sh | Suspend backups and stop Minikube |
+
+Start the complete project:
+
+```bash
+scripts/start.sh
+```
+
+The scripts use the active Minikube profile, which is
+minikube by default. The common.sh file is shared by the
+other scripts and is not run directly.
+
+## Kubernetes Resources
+
+| Resource | Name | Configuration |
+|---|---|---|
+| Namespace | db-backup | Isolated environment |
+| Secret | postgres-secret | Database credentials |
+| Deployment | postgres | PostgreSQL 16, 1 replica |
+| Service | postgres-service | ClusterIP, port 5432 |
+| PVC | postgres-pvc | 2Gi database storage |
+| PVC | backup-pvc | 5Gi backup storage |
+| Job | postgres-backup-job | Manual backup |
+| CronJob | postgres-backup-cronjob | Every 2 minutes |
+| Pod | backup-reader | Read-only backup access |
+
+Verify the infrastructure:
+
+```bash
 kubectl get all,pvc -n db-backup
-kubectl get cronjobs,jobs -n db-backup
 ```
 
-If the node is `Ready` and resources exist, continue with the existing
-cluster.
+## Sample Database
 
-## Re-apply infrastructure with Ansible
+The project uses a PostgreSQL database named projectdb
+with a sample students table.
 
-``` bash
-ansible-playbook -i ansible/inventory.ini ansible/playbook.yml
+Connect to PostgreSQL:
+
+```bash
+kubectl exec -it -n db-backup deployment/postgres \
+-- psql -U admin -d projectdb
 ```
 
-A successful implementation run had no failures. A later idempotency run
-reported `changed=0` and `failed=0`. Results can differ if configuration
-or cluster state has changed.
+The Ansible playbook creates the students table with five
+sample records. No manual SQL is required.
 
-The playbook also creates the `students` table with sample rows, or
-upgrades an older table by adding `roll_no`. Existing rows then get
-placeholder roll numbers built from their id (`MCA-001`, ...).
+| Column | Type | Rule |
+|---|---|---|
+| id | SERIAL | Primary key |
+| roll_no | VARCHAR(20) | Required, unique |
+| name | VARCHAR(100) | Required |
+| course | VARCHAR(100) | Required |
 
-Re-running the playbook does not create another manual backup while the
-completed `postgres-backup-job` still exists. Use `scripts/backup.sh` or
-the GUI for a fresh one.
+View the records:
 
-The scripts use the active Minikube profile, which is `minikube` unless
-you change it with `minikube profile <name>`. `minikube delete` resets
-it to `minikube`.
+```sql
+SELECT * FROM students ORDER BY id;
+```
 
-## GUI
+Exit PostgreSQL using:
 
-``` bash
+```text
+\q
+```
+
+An older table without roll_no is upgraded automatically.
+Existing records receive roll numbers based on their id,
+such as MCA-001.
+
+## Duplicate Entry Prevention
+
+PostgreSQL enforces a unique index on the roll number:
+
+```sql
+CREATE UNIQUE INDEX students_roll_no_unique
+    ON students (upper(btrim(roll_no)));
+```
+
+Uppercase and lowercase letters are treated as equal, and
+outer spaces are ignored. MCA-001 and mca-001 therefore
+count as the same student.
+
+The rule is enforced in the database because a check only
+in the GUI could be bypassed using psql, or by two inserts
+arriving at the same time.
+
+Names may repeat because two students can share a name.
+
+## Transaction Rollback
+
+| Case | Result |
+|---|---|
+| ROLLBACK before COMMIT | Changes are discarded and never appear in a backup |
+| ROLLBACK after COMMIT | Nothing is undone; PostgreSQL only shows a warning |
+
+After COMMIT, a change must be corrected using new SQL
+or recovered from a backup.
+
+Run the demonstration:
+
+```bash
+kubectl exec -i -n db-backup deployment/postgres \
+-- psql -X -e -v roll=ROLLBACK-DEMO -U admin -d projectdb \
+-f - < database/rollback_demo.sql
+```
+
+Changes made after the latest backup cannot be recovered.
+With the demonstration schedule, this is up to about
+two minutes of data.
+
+## Web GUI
+
+The GUI requires only Python 3 and kubectl.
+
+Start the GUI:
+
+```bash
 python3 gui/server.py
 ```
 
-Open http://127.0.0.1:8080. You can view, add and delete students, take
-a backup, restore a backup into `restoredb`, and run the rollback
-demonstration. It needs only Python and `kubectl`, accepts connections
-from this computer only, and never overwrites `projectdb`.
+Open http://127.0.0.1:8080 in a browser.
 
-## What happens if a commit is rolled back?
+The GUI supports the following operations:
 
--   **ROLLBACK before COMMIT:** the changes are discarded. No other
-    session ever sees them, and `pg_dump` never includes them, because it
-    reads a consistent snapshot of committed data. The `id` sequence is
-    not rolled back, so id numbers can skip.
--   **ROLLBACK after COMMIT:** nothing is undone. PostgreSQL only warns
-    `there is no transaction in progress`. Undo the change with new SQL,
-    or recover the old rows from a backup.
--   **Limit of this design:** changes made after the last backup (up to
-    about two minutes here) cannot be recovered. Recovery to an exact
-    moment needs WAL archiving, which this project does not implement.
+- View, add and delete student records.
+- Reject duplicate roll numbers.
+- Create a fresh backup.
+- Restore a selected backup into restoredb.
+- Demonstrate rollback before and after commit.
 
-Run the demonstration from the GUI or the terminal:
+The GUI accepts connections only from the local computer.
+Restoration never overwrites the original projectdb database.
 
-``` bash
-kubectl exec -i -n db-backup deployment/postgres -- psql -X -e -v roll=ROLLBACK-DEMO -U admin -d projectdb -f - < database/rollback_demo.sql
-```
+## Manual Database Backup
 
-## How are duplicate entries prevented?
+The manual backup Job uses pg_dump to generate
+a logical SQL backup of projectdb.
 
-PostgreSQL enforces a unique index on `upper(btrim(roll_no))`, so
-`MCA-001` and ` mca-001 ` count as the same student. The rule is in the
-database because a check in the GUI alone could be bypassed with `psql`,
-or beaten by two inserts arriving together. Names may repeat, since two
-students can share one. The GUI reports the rejected roll number.
+Verify the original backup Job:
 
-## Common inspection commands
-
-``` bash
-kubectl get nodes
-kubectl get all,pvc -n db-backup
-kubectl get pods -n db-backup
-kubectl get cronjobs -n db-backup
+```bash
 kubectl get jobs -n db-backup
-kubectl get pvc -n db-backup
-```
-
-Show original records:
-
-``` bash
-kubectl exec -n db-backup deployment/postgres -- psql -U admin -d projectdb -c "SELECT * FROM students ORDER BY id;"
-```
-
-Show backup files:
-
-``` bash
-kubectl exec -n db-backup backup-reader -- ls -lh /backups
-```
-
-Show a manual Job's logs:
-
-``` bash
 kubectl logs job/postgres-backup-job -n db-backup
 ```
 
-The original Job may no longer exist if resources were cleaned up.
-Create a fresh Job if needed.
+To generate a fresh backup using the CronJob template:
 
-## Create a fresh backup immediately
+```bash
+TEST_JOB=manual-backup-$(date +%s)
 
-This uses the existing CronJob template but runs it now:
+kubectl create job "$TEST_JOB" \
+--from=cronjob/postgres-backup-cronjob \
+-n db-backup
 
-``` bash
-JOB="demo-backup-$(date +%s)"
-kubectl create job "$JOB" --from=cronjob/postgres-backup-cronjob -n db-backup
-kubectl wait --for=condition=complete "job/$JOB" -n db-backup --timeout=180s
-kubectl logs "job/$JOB" -n db-backup
-kubectl exec -n db-backup backup-reader -- ls -lht /backups | head
+kubectl wait --for=condition=complete \
+job/"$TEST_JOB" -n db-backup --timeout=120s
+
+kubectl logs job/"$TEST_JOB" -n db-backup
 ```
 
-## Change the schedule
+## Automatic Database Backup
 
-Live change (example: every five minutes):
+The Kubernetes CronJob is configured with:
 
-``` bash
-kubectl patch cronjob postgres-backup-cronjob -n db-backup -p '{"spec":{"schedule":"*/5 * * * *"}}'
+| Parameter | Value |
+|---|---|
+| Schedule | */2 * * * * |
+| Time zone | Asia/Kolkata |
+| Frequency | Every 2 minutes |
+| Concurrency policy | Forbid |
+| Successful Job history | 3 |
+| Failed Job history | 2 |
+| Backup format | SQL |
+| Backup location | /backups |
+
+The two-minute interval is intended for demonstration.
+
+Verify scheduled backups:
+
+```bash
+kubectl get cronjobs -n db-backup
+kubectl get jobs -n db-backup
 ```
 
-Suspend/resume:
+Automatic backup files are generated using unique
+timestamps and pod names.
 
-``` bash
-kubectl patch cronjob postgres-backup-cronjob -n db-backup -p '{"spec":{"suspend":true}}'
-kubectl patch cronjob postgres-backup-cronjob -n db-backup -p '{"spec":{"suspend":false}}'
+The backup process writes to a temporary file before
+renaming it to the final SQL filename after pg_dump succeeds.
+
+Automatic backup files older than the configured
+retention threshold are removed using the find command.
+
+## Persistent Backup Storage
+
+The project uses two separate Persistent Volume Claims.
+
+| PVC | Capacity | Purpose |
+|---|---|---|
+| postgres-pvc | 2Gi | PostgreSQL database files |
+| backup-pvc | 5Gi | SQL backup files |
+
+Verify persistent storage:
+
+```bash
+kubectl get pvc -n db-backup
+kubectl get pv
 ```
 
-For a lasting change, also edit `kubernetes/backup-cronjob.yaml`.
-Ansible may reapply the YAML schedule.
+List available backup files:
 
-## Restore and verify
+```bash
+kubectl exec -n db-backup backup-reader \
+-- ls -lh /backups
+```
 
-A previous test restored a SQL dump into `restoredb` and confirmed that
-ordered student records matched `projectdb`. To repeat safely: 1. Select
-a known-good dump. 2. Copy it from `/backups` to the host with
-`kubectl cp`. 3. Restore into a separate, empty recovery database. 4.
-Compare ordered rows with the original. 5. Do not overwrite `projectdb`
-during a demo unless that is intentional.
+The backup reader pod mounts the backup volume
+with read-only access.
 
-The script does this for you, using the newest dump unless you name one.
-It drops and recreates `restoredb`, but only after the dump has loaded
-successfully:
+## Backup Persistence Testing
 
-``` bash
+Backup persistence was verified by:
+
+1. Temporarily suspending automatic backups.
+2. Generating SHA-256 checksums of stored backup files.
+3. Deleting only the backup reader pod.
+4. Recreating the backup reader pod.
+5. Generating new checksums.
+6. Comparing the before and after checksums.
+
+Test result:
+
+```text
+Backup persistence test PASSED
+```
+
+The backup files remained unchanged after pod recreation.
+
+## Database Restoration
+
+Restore the latest backup into restoredb using the script:
+
+```bash
 scripts/restore.sh
+```
+
+To restore a specific backup, provide its filename:
+
+```bash
 scripts/restore.sh <backup-file-name>
 ```
 
-Plain SQL restore pattern (target database must already exist):
+The script replaces restoredb only after the backup has
+loaded successfully. The manual steps are given below.
 
-``` bash
-psql -U admin -d restoredb -f /path/to/backup.sql
+Select the latest automatic backup:
+
+```bash
+BACKUP_FILE=$(kubectl exec -n db-backup backup-reader \
+-- sh -c 'ls -1t /backups/auto-*.sql | head -n 1')
+
+echo "$BACKUP_FILE"
 ```
 
-Or stream a local dump into the Pod:
+Download the backup:
 
-``` bash
-kubectl exec -i -n db-backup deployment/postgres -- psql -v ON_ERROR_STOP=1 -U admin -d restoredb < /path/to/backup.sql
+```bash
+kubectl cp "db-backup/backup-reader:$BACKUP_FILE" \
+./database-backup.sql
+
+chmod 600 database-backup.sql
 ```
 
-## Recorded validation results
+Create a separate restoration database if it does not
+already exist:
 
-During implementation: - PostgreSQL Deployment reached 1/1 Ready. -
-Manual backup Job completed and produced a `manual-*.sql` file. -
-CronJob repeatedly completed and produced `auto-*.sql` files. - Backup
-files remained available after deleting/recreating `backup-reader`;
-checksum comparison passed. - A dump was restored into `restoredb`;
-original and restored rows matched. - Final integration test printed
-`FINAL INTEGRATION TEST PASSED`. - Ansible completed without failures; a
-later run reported `changed=0`.
-
-These are historical results. Re-run checks before claiming the current
-machine is healthy.
-
-## Security and Git
-
-Never commit the real `kubernetes/postgres-secret.yaml`, SQL dumps,
-passwords, tokens or `.env` files. The repository uses `.gitignore` for
-the real Secret and SQL files. `postgres-secret.example.yaml` is only a
-template; replace its placeholder locally.
-
-``` bash
-git status
-git check-ignore -v kubernetes/postgres-secret.yaml database-backup.sql
-git ls-files -- kubernetes/postgres-secret.yaml
+```bash
+kubectl exec -n db-backup deployment/postgres \
+-- psql -U admin -d postgres \
+-c "CREATE DATABASE restoredb;"
 ```
 
-The final command should print nothing.
+Restore into the empty restoration database:
 
-GitHub repository: https://github.com/habeeb18y/kubernetes-db-backup
-(fork: https://github.com/Equdin/kubernetes-db-backup)
+```bash
+kubectl exec -i -n db-backup deployment/postgres \
+-- psql -v ON_ERROR_STOP=1 --single-transaction \
+-U admin -d restoredb -f - < database-backup.sql
+```
 
-## Screenshots
+Verify restored records:
 
-The implementation session recorded 23 PNG screenshots in
-`screenshots/` (01 to 33). They predate the `roll_no` column and the GUI.
+```bash
+kubectl exec -n db-backup deployment/postgres \
+-- psql -U admin -d restoredb \
+-c "SELECT * FROM students ORDER BY id;"
+```
 
-Added after the demo:
+The original database remains unaffected by restoration
+into the separate restoredb database.
 
--   `34-gui-overview.png`: students, backups and the recovery copy
--   `35-gui-duplicate-rejected.png`: a repeated roll number is refused
--   `36-gui-restore-deleted-student.png`: a deleted student recovered in
-    `restoredb`
--   `37-gui-rollback-demonstration.png`: ROLLBACK before and after COMMIT
+Do not repeat the restore into an already populated
+restoredb without preparing a separate empty target.
+
+## Database Restoration Verification
+
+Compare the original and restored records:
+
+```bash
+kubectl exec -n db-backup deployment/postgres \
+-- psql -v ON_ERROR_STOP=1 -U admin -d projectdb \
+-At -c "SELECT * FROM students ORDER BY id;" \
+> /tmp/original-data.txt
+
+kubectl exec -n db-backup deployment/postgres \
+-- psql -v ON_ERROR_STOP=1 -U admin -d restoredb \
+-At -c "SELECT * FROM students ORDER BY id;" \
+> /tmp/restored-data.txt
+
+test -s /tmp/original-data.txt && \
+test -s /tmp/restored-data.txt && \
+diff /tmp/original-data.txt /tmp/restored-data.txt && \
+echo "Database restoration test PASSED"
+```
+
+Actual test result:
+
+```text
+Database restoration test PASSED
+```
+
+## Ansible Idempotency
+
+The Ansible playbook uses configuration difference checks
+for the PostgreSQL Secret and backup reader pod to avoid
+unnecessary resource updates.
+
+Execute the playbook repeatedly:
+
+```bash
+ansible-playbook -i ansible/inventory.ini \
+ansible/playbook.yml
+```
+
+Verified play recap:
+
+```text
+localhost : ok=19 changed=0 unreachable=0 failed=0
+            skipped=2 rescued=0 ignored=0
+```
+
+The two skipped tasks indicate that the corresponding
+resources do not require configuration changes.
+
+The idempotency test was successful.
+
+This recap was recorded before the students table task was
+added, so the current playbook reports a higher ok count.
+
+## Testing and Validation Results
+
+| Test | Result |
+|---|---|
+| Docker installation and verification | PASSED |
+| Kubernetes cluster verification | PASSED |
+| PostgreSQL deployment | PASSED |
+| Manual backup execution | PASSED |
+| Automatic backup execution | PASSED |
+| Persistent volume configuration | PASSED |
+| Backup persistence checksum comparison | PASSED |
+| Database restoration | PASSED |
+| Original vs restored records comparison | PASSED |
+| Ansible connectivity | PASSED |
+| Ansible infrastructure automation | PASSED |
+| Ansible idempotency | PASSED |
+| Fresh backup Job execution | PASSED |
+| Final integration test | PASSED |
+
+Final integration result:
+
+```text
+FINAL INTEGRATION TEST PASSED
+```
+
+## Implementation Screenshots
+
+### Environment Setup
+
+- [Software versions](screenshots/01-software-versions.png)
+- [Docker verification](screenshots/02-docker-verification.png)
+- [Kubernetes cluster](screenshots/03-kubernetes-cluster.png)
+- [Project directory structure](screenshots/04-project-directory-structure.png)
+
+### Kubernetes and Database Deployment
+
+- [PostgreSQL infrastructure](screenshots/05-08-postgresql-infrastructure.png)
+- [Manual backup and CronJob](screenshots/09-13-manual-backup-and-cronjob.png)
+- [Automatic backup verification](screenshots/14-17-automatic-backup-verification.png)
+- [Complete Kubernetes infrastructure](screenshots/18-complete-kubernetes-infrastructure.png)
+
+### Backup Persistence
+
+- [Backup before pod deletion](screenshots/19-backup-before-pod-deletion.png)
+- [Backup reader pod recreation](screenshots/20-backup-reader-pod-recreation.png)
+- [Backup persistence checksum test](screenshots/21-backup-persistence-checksum-test.png)
+
+### Database Restoration
+
+- [Backup file download](screenshots/22-backup-file-download.png)
+- [Database restoration execution](screenshots/23-database-restoration-execution.png)
+- [Restored database records](screenshots/24-restored-database-records.png)
+- [Original vs restored data comparison](screenshots/25-original-vs-restored-data-comparison.png)
+
+### Ansible Automation
+
+- [Ansible inventory connectivity](screenshots/26-ansible-inventory-connectivity.png)
+- [Ansible playbook execution](screenshots/27-ansible-playbook-execution.png)
+- [Ansible play recap](screenshots/28-ansible-play-recap.png)
+- [Ansible idempotency test](screenshots/29-ansible-idempotency-test.png)
+
+### Web GUI
+
+- [GUI overview](screenshots/34-gui-overview.png)
+- [Duplicate roll number rejected](screenshots/35-gui-duplicate-rejected.png)
+- [Deleted student restored](screenshots/36-gui-restore-deleted-student.png)
+- [Rollback demonstration](screenshots/37-gui-rollback-demonstration.png)
+
+### Final Integration
+
+- [Final Kubernetes infrastructure](screenshots/30-final-kubernetes-infrastructure.png)
+- [Final backup Job test](screenshots/32-final-backup-job-test.png)
+- [Final integration test](screenshots/33-final-integration-test.png)
+
+Screenshots 01 to 33 were recorded before the roll_no column
+and the GUI were added.
+
+## Key Results
+
+### Ansible Idempotency
+
+![Ansible Idempotency](screenshots/29-ansible-idempotency-test.png)
+
+### Backup Persistence
+
+![Backup Persistence](screenshots/21-backup-persistence-checksum-test.png)
+
+### Final Integration Test
+
+![Final Integration](screenshots/33-final-integration-test.png)
+
+### Web GUI
+
+![Web GUI](screenshots/34-gui-overview.png)
+
+## Security Considerations
+
+- Database credentials are managed using Kubernetes Secrets.
+- Actual Secret files are excluded from version control.
+- Generated database backup files are excluded from Git.
+- Ansible uses no_log for sensitive Secret operations.
+- The PostgreSQL Service uses internal ClusterIP networking.
+- The backup reader pod uses read-only volume access.
+- The GUI listens only on the local computer.
+- Docker's unauthenticated TCP endpoint was disabled.
+- A placeholder Secret template is provided for reproducibility.
+
+Kubernetes Secrets are not encrypted merely because
+their values are Base64 encoded.
+
+Production deployments should implement stronger
+access controls, encryption and external secret management.
+
+## Project Limitations
+
+- The implementation uses a local single-node Minikube cluster.
+- The two-minute backup schedule is intended for demonstration.
+- Local persistent volumes are not off-site disaster recovery.
+- Backup persistence was tested against pod recreation,
+  not complete cluster deletion.
+- Database restoration was tested within the same
+  PostgreSQL instance.
+- Ansible idempotency was verified against existing infrastructure.
+- Changes made after the latest backup cannot be recovered.
+- Production monitoring and alerting are not implemented.
+
+Deployment on a new cluster was later tested on a second laptop.
 
 ## Troubleshooting
 
-Minikube stopped:
+| Problem | Command |
+|---|---|
+| Minikube is stopped | minikube start --driver=docker |
+| kubectl cannot connect | kubectl config use-context minikube |
+| Pod is not ready | kubectl describe pod POD_NAME -n db-backup |
+| Backup Job failed | kubectl logs job/JOB_NAME -n db-backup |
+| GUI port is in use | python3 gui/server.py 8090 |
 
-``` bash
-minikube start --driver=docker
+## Safe Shutdown
+
+Suspend scheduled backups and stop Minikube:
+
+```bash
+scripts/teardown.sh
 ```
 
-kubectl cannot connect:
+The database and backup files are preserved.
 
-``` bash
-minikube status
-kubectl config current-context
-kubectl get nodes
-```
+Do not use minikube delete, or delete the namespace or PVCs,
+if the database and backups must be retained.
 
-Pod issue:
+## Future Enhancements
 
-``` bash
-kubectl get pods -n db-backup
-kubectl describe pod <pod-name> -n db-backup
-kubectl logs <pod-name> -n db-backup
-```
+- Store backups in Amazon S3 or compatible object storage.
+- Implement encrypted database backups.
+- Configure production backup schedules.
+- Implement Prometheus and Grafana monitoring.
+- Add backup failure notifications.
+- Implement cross-cluster disaster recovery.
+- Integrate automated backup verification.
+- Implement CI/CD pipelines.
+- Integrate external secret management.
+- Implement PostgreSQL point-in-time recovery.
 
-Backup file missing:
+## Conclusion
 
-``` bash
-kubectl get pvc -n db-backup
-kubectl get pods -n db-backup
-kubectl exec -n db-backup backup-reader -- ls -lah /backups
-```
+The Kubernetes Database Backup Automation project
+successfully demonstrates containerized database deployment,
+automated backup scheduling, persistent storage, database
+restoration, and infrastructure automation.
 
-## Safe shutdown
+A local web GUI, duplicate entry prevention and a rollback
+demonstration were added after the project evaluation.
 
-Suspend scheduled backups, then stop Minikube:
+All original technical project requirements were implemented.
 
-``` bash
-kubectl patch cronjob postgres-backup-cronjob -n db-backup -p '{"spec":{"suspend":true}}'
-minikube stop
-```
+Backup persistence, database restoration, Ansible idempotency,
+and final integration tests were completed successfully.
 
-Do not use `minikube delete`, delete the namespace, or delete PVCs if
-you need to preserve the database and backups.
+The project provides a practical demonstration of DevOps,
+Kubernetes, database management, and infrastructure automation.
+
+---
+
+**Project Status:** Technical Implementation Completed
